@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
-import 'dart:math';
-import '../api/todo_api.dart';
-import '../models/todo.dart'; 
+import 'package:flutter_bloc/flutter_bloc.dart';
+import '../models/todo.dart';
+import '../todos/bloc/todo_bloc.dart';
+import '../todos/bloc/todo_event.dart';
+import '../todos/bloc/todo_state.dart';
 
 class TodoTile extends StatelessWidget {
   final Todo todo;
@@ -14,7 +16,7 @@ class TodoTile extends StatelessWidget {
     return Card(
       child: ListTile(
         title: Text(todo.title),
-        trailing: Checkbox(value: todo.completed, onChanged: onChanged), // Updated to .completed
+        trailing: Checkbox(value: todo.completed, onChanged: onChanged),
       ),
     );
   }
@@ -24,42 +26,11 @@ class TodoScreen extends StatefulWidget {
   const TodoScreen({super.key});
 
   @override
-  State<TodoScreen> createState() => TodoState();
+  State<TodoScreen> createState() => _TodoScreenState();
 }
 
-class TodoState extends State<TodoScreen> {
-  final _items = <Todo>[];
+class _TodoScreenState extends State<TodoScreen> {
   final _input = TextEditingController();
-
-  @override
-  void initState() {
-    super.initState();
-    _loadTodos(); 
-  }
-
-  Future<void> _loadTodos() async {
-    try {
-      final fetched = await fetchTodos();
-      setState(() {
-        _items.addAll(fetched);
-      });
-    } catch (e) {
-      print('Failed to fetch todos: $e');
-    }
-  }
-
-  void _add() {
-    if (_input.text.isEmpty) return;
-    setState(() {
-      _items.add(Todo(
-        userId: 1,
-        id: Random().nextInt(99999), 
-        title: _input.text,
-        completed: false,
-      ));
-    });
-    _input.clear();
-  }
 
   @override
   void dispose() {
@@ -67,28 +38,10 @@ class TodoState extends State<TodoScreen> {
     super.dispose();
   }
 
-  int countDone() {
-    int done = 0;
-    for (var i = 0; i < _items.length; i++) {
-      done += _items[i].completed ? 1 : 0;
-    }
-    return done;
-  }
-
-  void _toggle(int i) {
-    setState(() {
-      _items[i] = Todo(
-        userId: _items[i].userId,
-        id: _items[i].id,
-        title: _items[i].title,
-        completed: !_items[i].completed,
-      );
-    });
-  }
-
-  String? _filter;
-  List<Todo> get visibleItems {
-    return _items.where((t) => t.title.contains(_filter ?? '')).toList();
+  void _submitTodo() {
+    if (_input.text.trim().isEmpty) return;
+    context.read<TodoBloc>().add(AddTodo(_input.text));
+    _input.clear();
   }
 
   @override
@@ -102,41 +55,42 @@ class TodoState extends State<TodoScreen> {
             child: TextField(
               controller: _input,
               decoration: const InputDecoration(labelText: 'New Todo'),
+              onSubmitted: (_) => _submitTodo(),
             ),
           ),
           Expanded(
-            child: ListView.builder(
-              itemCount: _items.length,
-              itemBuilder: (context, index) {
-                final todo = _items[index];
-                
-                return Dismissible(
-                  key: ValueKey(todo.id), 
-                  direction: DismissDirection.endToStart,
-                  background: Container(color: Colors.red),
-                  onDismissed: (_) {
-                    setState(() {
-                      _items.removeWhere((t) => t.id == todo.id);
-                    });
-                    
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('${todo.title} deleted'),
-                        action: SnackBarAction(
-                          label: 'Undo',
-                          onPressed: () {
-                            setState(() {
-                              _items.insert(index, todo);
-                            });
-                          },
-                        ),
+            child: BlocBuilder<TodoBloc, TodoState>(
+              builder: (context, state) {
+                if (state.loading) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+
+                return ListView.builder(
+                  itemCount: state.todos.length,
+                  itemBuilder: (context, index) {
+                    final todo = state.todos[index];
+
+                    return Dismissible(
+                      key: ValueKey(todo.id),
+                      direction: DismissDirection.endToStart,
+                      background: Container(color: Colors.red),
+                      onDismissed: (_) {
+                        context.read<TodoBloc>().add(RemoveTodo(todo.id));
+
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('${todo.title} deleted'),
+                          ),
+                        );
+                      },
+                      child: TodoTile(
+                        todo: todo,
+                        onChanged: (_) {
+                          context.read<TodoBloc>().add(ToggleTodo(todo.id));
+                        },
                       ),
                     );
                   },
-                  child: TodoTile(
-                    todo: todo,
-                    onChanged: (value) => _toggle(index),
-                  ),
                 );
               },
             ),
@@ -144,7 +98,7 @@ class TodoState extends State<TodoScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton(
-        onPressed: _add,
+        onPressed: _submitTodo,
         child: const Icon(Icons.add),
       ),
     );
